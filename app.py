@@ -33,11 +33,8 @@ try:
     DISCORD_WEBHOOK_URL = st.secrets.get(
         "DISCORD_WEBHOOK_URL", ""
     )
-except Exception:
-    st.error(
-        "연결 정보가 설정되지 않았습니다. "
-        "Streamlit Secrets 설정을 확인해주세요."
-    )
+except Exception as e:
+    st.error(f"연결 정보 설정 오류: {e}")
     st.stop()
 
 
@@ -97,14 +94,22 @@ def load_data_from_supabase():
 
     except Exception as e:
         st.error(f"일정을 불러오는 중 오류가 발생했습니다: {e}")
-        st.stop()
+        return pd.DataFrame(
+            columns=["과목", "구분", "내용", "마감일"]
+        )
 
 
 # ==========================================
 # 5. Discord 알림
 # ==========================================
 
+CALENDAR_SITE_URL = (
+    "https://myfirstproject-gsj9lvhdmkvcitrn59n3j9.streamlit.app/"
+)
+
+
 def send_discord_alert(subject, category, content, due_date):
+
     if not DISCORD_WEBHOOK_URL:
         return False
 
@@ -143,12 +148,6 @@ def send_discord_alert(subject, category, content, due_date):
         return False
 
 
-# 기존 배포 주소
-CALENDAR_SITE_URL = (
-    "https://myfirstproject-gsj9lvhdmkvcitrn59n3j9.streamlit.app/"
-)
-
-
 # ==========================================
 # 6. 일정 등록
 # ==========================================
@@ -178,23 +177,18 @@ with st.sidebar.form(key="event_form", clear_on_submit=True):
     )
 
     submit_button = st.form_submit_button(
-        label="일정 등록하기"
+        label="일정 등록하기",
+        use_container_width=True
     )
 
 
-# 등록 결과 메시지
-if "flash_message" in st.session_state:
-    message_type, message_text = st.session_state.flash_message
-
-    if message_type == "success":
-        st.sidebar.success(message_text)
-    else:
-        st.sidebar.warning(message_text)
-
-    del st.session_state.flash_message
-
+# ==========================================
+# 7. 등록 결과 처리
+# ==========================================
 
 if submit_button:
+
+    st.sidebar.info("진단: 등록 버튼 클릭이 감지되었습니다.")
 
     if not subject.strip() or not content.strip():
 
@@ -218,7 +212,7 @@ if submit_button:
         }
 
         try:
-            # 1. Supabase에 영구 저장
+
             with st.spinner("Supabase에 일정을 저장하는 중..."):
 
                 result = (
@@ -228,9 +222,18 @@ if submit_button:
                 )
 
             if not result.data:
-                raise RuntimeError("저장 결과를 확인할 수 없습니다.")
+                raise RuntimeError(
+                    "Supabase에서 저장 결과를 반환하지 않았습니다."
+                )
 
-            # 2. 저장 성공 후 Discord 알림 전송
+            st.sidebar.success(
+                "✅ Supabase 저장 성공!"
+            )
+
+            st.sidebar.write(
+                f"저장된 일정 ID: {result.data[0].get('id', '확인 불가')}"
+            )
+
             with st.spinner("Discord 알림을 전송하는 중..."):
 
                 alert_success = send_discord_alert(
@@ -241,14 +244,16 @@ if submit_button:
                 )
 
             if alert_success:
-                st.session_state.flash_message = (
-                    "success",
-                    f"🎉 {subject} 일정이 영구 저장되고 Discord 알림도 전송되었습니다!"
+
+                st.sidebar.success(
+                    f"🎉 {subject} 일정 저장 및 Discord 알림 전송 완료!"
                 )
+
             else:
-                st.session_state.flash_message = (
-                    "warning",
-                    f"✅ {subject} 일정은 Supabase에 저장되었습니다. Discord 알림은 전송되지 않았습니다."
+
+                st.sidebar.warning(
+                    f"✅ {subject} 일정은 저장되었습니다. "
+                    "Discord 알림은 전송되지 않았습니다."
                 )
 
             st.rerun()
@@ -256,19 +261,19 @@ if submit_button:
         except Exception as e:
 
             st.sidebar.error(
-                f"❌ 일정 저장에 실패했습니다: {e}"
+                f"❌ 일정 저장 실패: {type(e).__name__}: {e}"
             )
 
 
 # ==========================================
-# 7. 저장된 일정 불러오기
+# 8. 저장된 일정 불러오기
 # ==========================================
 
 df_all = load_data_from_supabase()
 
 
 # ==========================================
-# 8. 메인 화면: D-Day 대시보드
+# 9. 메인 화면: D-Day 대시보드
 # ==========================================
 
 if not df_all.empty:
@@ -287,7 +292,6 @@ if not df_all.empty:
 
         else:
             return f"✅ 완료 (D+{abs(delta)})"
-
 
     df_all["디데이"] = df_all["마감일"].apply(
         calculate_dday
@@ -365,4 +369,3 @@ else:
         "아직 등록된 일정이 없습니다. "
         "왼쪽 사이드바에서 새로운 일정을 등록해보세요!"
     )
-
